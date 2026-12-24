@@ -76,6 +76,26 @@ impl TileGrid {
     }
 }
 
+/// Something a body walks about on.
+pub trait Ground {
+    /// Where a body at `from` ends up when it tries to move `by`, kept
+    /// `pad` clear of whatever is in the way.
+    fn step(&self, from: Vec2, by: Vec2, pad: f32) -> Vec2;
+}
+
+impl Ground for TileGrid {
+    fn step(&self, from: Vec2, by: Vec2, pad: f32) -> Vec2 {
+        let mut to = from;
+        let try_x = from.x + by.x;
+        let probe_x = try_x + by.x.signum() * pad;
+        if !self.is_solid_at(probe_x, to.y) { to.x = try_x; }
+        let try_y = from.y + by.y;
+        let probe_y = try_y + by.y.signum() * pad;
+        if !self.is_solid_at(to.x, probe_y) { to.y = try_y; }
+        to
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct RayHit {
     pub perp_dist: f32,
