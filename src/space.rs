@@ -35,6 +35,7 @@ impl Tile {
     pub const KITCHEN: Tile = Tile(2);
     pub const DOORFRAME: Tile = Tile(3);
     pub const BATHROOM: Tile = Tile(4);
+    pub const FRONT_DOOR: Tile = Tile(5);
     pub fn is_solid(self) -> bool { self.0 != 0 }
 }
 
@@ -58,6 +59,7 @@ impl TileGrid {
                     '2' => Tile::KITCHEN,
                     '3' => Tile::DOORFRAME,
                     '4' => Tile::BATHROOM,
+                    '5' => Tile::FRONT_DOOR,
                     other => panic!("unknown tile char: {}", other),
                 });
             }

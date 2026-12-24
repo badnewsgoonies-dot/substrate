@@ -1,19 +1,26 @@
 //! World: single coordinator owning every simulation system.
 
 use crate::ai::ai_tick_npc;
-use crate::body::PlayerBody;
-use crate::interact::{apply, resolve_target, Target, Verb};
+use crate::body::{PlayerBody, Posture};
+use crate::interact::{apply, resolve_target, Target, Verb, INTERACT_RADIUS};
 use crate::kinds::{
     BathSink, Bathtub, Bed, Book, CoffeeMaker, Diary, Dresser, Fridge, Lamp, Mug, Nightstand,
     Object, Painting, Plant, Shower, Sink, Stove, Toilet, WindowObj,
 };
 use crate::mind::Mind;
 use crate::objects::Objects;
+use crate::painted::{Painted, GIRTH};
 use crate::people::Npc;
 use crate::routine::Schedule;
 use crate::space::{TileGrid, Vec2};
 use crate::time::InGameClock;
 use crate::traits::Openable;
+
+/// How near to a wall the player comes at home.
+const PAD: f32 = 0.22;
+
+/// Just inside the front door, facing in.
+const DOORMAT: (Vec2, f32) = (Vec2::new(10.5, 14.2), -std::f32::consts::FRAC_PI_2);
 
 pub struct World {
     pub grid: TileGrid,
@@ -22,6 +29,12 @@ pub struct World {
     pub npcs: Vec<Npc>,
     pub mind: Mind,
     pub clock: InGameClock,
+    /// What is on the other side of the front door. The door stays shut
+    /// while that is nothing.
+    pub outside: Option<Painted>,
+    /// Whether the player is out there. Everyone else stays home, where
+    /// life goes on.
+    is_out: bool,
     last_total_minutes: u64,
 }
 
@@ -48,7 +61,7 @@ impl World {
             "2.....3333.....24444",
             "2..............22222",
             "2..............22222",
-            "22222222222222222222",
+            "22222222225222222222",
         ];
         let grid = TileGrid::from_ascii(&map);
         let body = PlayerBody::new(Vec2::new(3.5, 2.5), std::f32::consts::FRAC_PI_2);
@@ -89,7 +102,32 @@ impl World {
         objects.tick_time(&clock);
         let last_total_minutes = clock_total_minutes(&clock);
 
-        Self { grid, body, objects, npcs, mind, clock, last_total_minutes }
+        Self { grid, body, objects, npcs, mind, clock, outside: None, is_out: false, last_total_minutes }
+    }
+
+    /// Where the player is, if that is outside.
+    pub fn out_in(&self) -> Option<&Painted> {
+        self.outside.as_ref().filter(|_| self.is_out)
+    }
+
+    /// The player walks, on whatever ground they are on.
+    pub fn walk(&mut self, forward_amt: f32, right_amt: f32, dt: f32) {
+        match &self.outside {
+            Some(place) if self.is_out => self.body.walk(place, forward_amt, right_amt, GIRTH, dt),
+            _ => self.body.walk(&self.grid, forward_amt, right_amt, PAD, dt),
+        }
+    }
+
+    /// The player goes through the front door, out or back in. It does
+    /// not open if there is nothing on its other side.
+    pub fn use_door(&mut self) {
+        let Some(place) = &self.outside else { return };
+        let door = &place.plan().door;
+        let (at, facing) = if self.is_out { DOORMAT } else { (door.stand, door.facing) };
+        self.is_out = !self.is_out;
+        self.body.pos = at;
+        self.body.angle = facing;
+        self.body.posture = Posture::Standing;
     }
 
     pub fn tick(&mut self, dt: f32) {
@@ -111,10 +149,15 @@ impl World {
     }
 
     pub fn resolve_target(&self, fov_tan: f32) -> Option<Target> {
+        if let Some(place) = self.out_in() {
+            let off = place.plan().door_ahead(self.body.pos, self.body.forward());
+            return off.filter(|off| *off <= INTERACT_RADIUS).map(|_| Target::Door);
+        }
         resolve_target(&self.body, &self.grid, &self.objects, &self.npcs, fov_tan)
     }
 
     pub fn apply_interact(&mut self, verb: Verb, target: Target) {
+        if (verb, target) == (Verb::UseDoor, Target::Door) { return self.use_door(); }
         apply(
             verb, target,
             &mut self.objects, &mut self.npcs, &mut self.body, &mut self.mind, &self.clock,
@@ -246,6 +289,90 @@ mod tests {
         w.body.pos = Vec2::new(2.4, 12.5);
         w.apply_interact(Verb::UseObject, Target::Object(7));
         assert_eq!(w.body.needs.hunger, 5_000);
+    }
+
+    /// Walks the player straight ahead for as long as they get anywhere.
+    fn walk_ahead(w: &mut World) {
+        for _ in 0..1_000 {
+            let before = w.body.pos;
+            w.walk(0.03, 0.0, 1.0 / 60.0);
+            if (w.body.pos - before).length() < 1e-4 { return; }
+        }
+        panic!("still walking at {:?}", w.body.pos);
+    }
+
+    #[test]
+    fn the_front_door_can_be_walked_up_to_from_the_bedroom() {
+        let mut w = World::new_apartment();
+        w.body.pos = Vec2::new(10.5, 2.0);
+        walk_ahead(&mut w);
+        assert_eq!(w.resolve_target(0.58), Some(Target::Door), "at {:?}", w.body.pos);
+    }
+
+    #[test]
+    fn the_front_door_stays_shut_with_nothing_behind_it() {
+        let mut w = World::new_apartment();
+        w.body.pos = Vec2::new(10.5, 14.0);
+        w.apply_interact(Verb::UseDoor, Target::Door);
+        assert!(w.out_in().is_none());
+        assert_eq!(w.body.pos, Vec2::new(10.5, 14.0));
+    }
+
+    #[test]
+    fn the_front_door_leads_out_and_back_in_again() {
+        let mut w = World::new_apartment();
+        w.outside = Some(crate::painted::tests::painted_yard());
+        w.apply_interact(Verb::UseDoor, Target::Door);
+        let stand = w.out_in().expect("outside").plan().door.stand;
+        assert_eq!(w.body.pos, stand);
+        assert_eq!(w.resolve_target(0.58), None, "the door is behind them");
+        walk_ahead(&mut w);
+        assert!((w.body.pos - stand).length() > 2.0, "there is room to walk");
+
+        // Back the way they came, and in.
+        w.body.turn(std::f32::consts::PI);
+        walk_ahead(&mut w);
+        assert_eq!(w.resolve_target(0.58), Some(Target::Door));
+        w.apply_interact(Verb::UseDoor, Target::Door);
+        assert!(w.out_in().is_none());
+        assert!(!w.grid.is_solid_at(w.body.pos.x, w.body.pos.y));
+        assert_eq!(w.resolve_target(0.58), None, "the door is behind them again");
+        walk_ahead(&mut w);
+        assert!(w.body.pos.y < 9.0, "and the kitchen ahead of them");
+    }
+
+    #[test]
+    fn the_front_door_is_red_and_the_wall_beside_it_is_not() {
+        use crate::render::{render_frame, Frame, HEIGHT, WIDTH};
+        let mut w = World::new_apartment();
+        (w.body.pos, w.body.angle) = (Vec2::new(10.5, 13.0), std::f32::consts::FRAC_PI_2);
+        let mut frame = Frame::new();
+        render_frame(&mut frame, &w.grid, &w.body, &w.npcs, &w.objects, &w.clock, 0.577, None, 0.0);
+        let red = |x: usize| { let p = frame.pixels[HEIGHT / 2 * WIDTH + x]; (p >> 16 & 255) > 2 * (p >> 8 & 255) };
+        assert!(red(WIDTH / 2 + 20) && !red(100) && !red(WIDTH - 100));
+    }
+
+    #[test]
+    fn the_way_back_in_opens_from_near_by_only() {
+        let mut w = World::new_apartment();
+        w.outside = Some(crate::painted::tests::painted_yard());
+        w.use_door();
+        w.body.turn(std::f32::consts::PI);
+        assert_eq!(w.resolve_target(0.58), Some(Target::Door));
+        w.body.pos.y -= 1.5;
+        assert_eq!(w.resolve_target(0.58), None, "it is still ahead, but too far off");
+    }
+
+    #[test]
+    fn life_at_home_goes_on_while_the_player_is_out() {
+        let mut w = World::new_apartment();
+        w.outside = Some(crate::painted::tests::painted_yard());
+        w.use_door();
+        let (hour, hunger, theirs) = (w.clock.hour(), w.body.needs.hunger, w.npcs[0].needs.hunger);
+        for _ in 0..1_200 { w.tick(0.1); }
+        assert_ne!(w.clock.hour(), hour);
+        assert!(w.body.needs.hunger < hunger);
+        assert!(w.npcs[0].needs.hunger < theirs, "the roommate's life too");
     }
 
     #[test]

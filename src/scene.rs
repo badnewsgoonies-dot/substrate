@@ -14,7 +14,7 @@
 //!   <H rows of tile digits>
 //!   mat <tile_id> <surface> <seed> <r>,<g>,<b>
 //!   ...
-//! surface is one of: wood marble tile plaster brick
+//! surface is one of: wood marble tile plaster brick door
 
 use crate::space::{Tile, TileGrid};
 use crate::texture::{Material, Surface};
@@ -32,6 +32,7 @@ fn surface_from(s: &str) -> Option<Surface> {
         "tile" => Surface::Tile,
         "plaster" => Surface::Plaster,
         "brick" => Surface::Brick,
+        "door" => Surface::Door,
         _ => return None,
     })
 }
@@ -43,6 +44,7 @@ fn surface_name(s: Surface) -> &'static str {
         Surface::Tile => "tile",
         Surface::Plaster => "plaster",
         Surface::Brick => "brick",
+        Surface::Door => "door",
     }
 }
 
@@ -160,6 +162,7 @@ impl Scene {
                     Tile::KITCHEN => '2',
                     Tile::DOORFRAME => '3',
                     Tile::BATHROOM => '4',
+                    Tile::FRONT_DOOR => '5',
                     _ => '0',
                 });
             }
@@ -210,6 +213,15 @@ mod tests {
         // materials identical
         assert_eq!(s.material(Tile::KITCHEN).surface, again.material(Tile::KITCHEN).surface);
         assert_eq!(s.material(Tile::KITCHEN).seed, again.material(Tile::KITCHEN).seed);
+    }
+
+    #[test]
+    fn a_door_round_trips_too() {
+        let s = Scene::parse("v1\ngrid 3x2\n252\n2.2\nmat 5 door 19 150,120,110\n").unwrap();
+        assert_eq!((s.grid.at(1, 0), s.material(Tile::FRONT_DOOR).surface), (Tile::FRONT_DOOR, Surface::Door));
+        let again = Scene::parse(&s.to_text()).unwrap();
+        assert_eq!(again.to_text(), s.to_text());
+        assert_eq!((again.grid.at(1, 0), again.material(Tile::FRONT_DOOR).surface), (Tile::FRONT_DOOR, Surface::Door));
     }
 
     #[test]

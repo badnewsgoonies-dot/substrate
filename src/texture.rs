@@ -1,13 +1,13 @@
 //! Procedural surface math — the "art from a seed" layer.
 //!
-//! Every wall/floor surface gets its color from a function evaluated at
-//! the ray-hit coordinate, not from a stored image. A `Material` is a
+//! Every wall/floor surface at home gets its color from a function evaluated
+//! at the ray-hit coordinate, not from a stored image. A `Material` is a
 //! few bytes (kind + seed + tint); `sample` turns (u, v) into a color.
 //! This is the substrate principle applied to art: tiny recipe, rich
 //! surface, computed per pixel at render time.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Surface { Wood, Marble, Tile, Plaster, Brick }
+pub enum Surface { Wood, Marble, Tile, Plaster, Brick, Door }
 
 #[derive(Debug, Clone, Copy)]
 pub struct Material {
@@ -93,7 +93,26 @@ pub fn sample(m: &Material, u: f32, v: f32) -> (u8, u8, u8) {
                 mix(m.tint, 0.80 + j)
             }
         }
+        Surface::Door => door(u.rem_euclid(1.0), v / 3.0)
+            .unwrap_or_else(|| sample(&Material { surface: Surface::Brick, ..*m }, u, v)),
     }
+}
+
+/// A red front door in the middle of a tile, with a lit pane over it:
+/// `across` and `down` go from 0 to 1. `None` is the wall round it.
+fn door(across: f32, down: f32) -> Option<(u8, u8, u8)> {
+    const RED: (u8, u8, u8) = (228, 70, 50);
+    const FRAME: (u8, u8, u8) = (212, 202, 182);
+    let from_middle = (across - 0.5).abs();
+    if from_middle > 0.21 || down < 0.05 { return None; }
+    if from_middle > 0.18 || down < 0.08 || (0.18..0.21).contains(&down) { return Some(FRAME); }
+    if down < 0.18 { return Some((255, 214, 140)); } // the pane, and the light outside
+    if (across - 0.63).hypot((down - 0.59) * 0.75) < 0.016 { return Some((236, 200, 112)); }
+    // Two panels side by side above two more, each sunk into the door.
+    let (px, py) = (((across - 0.32) / 0.18).fract(), ((down - 0.21) / 0.395).fract());
+    let sunk = (0.2..0.8).contains(&px) && (0.12..0.88).contains(&py);
+    let lip = sunk && (px < 0.27 || py < 0.16);
+    Some(mix(RED, if lip { 0.55 } else if sunk { 0.82 } else { 1.0 }))
 }
 
 #[cfg(test)]
@@ -132,9 +151,19 @@ mod tests {
 
     #[test]
     fn all_surfaces_produce_valid_color() {
-        for s in [Surface::Wood, Surface::Marble, Surface::Tile, Surface::Plaster, Surface::Brick] {
+        for s in [Surface::Wood, Surface::Marble, Surface::Tile, Surface::Plaster, Surface::Brick, Surface::Door] {
             let c = sample(&mat(s), 1.1, 0.7);
             let _ = c; // u8 tuple is always valid; just exercise every arm
         }
+    }
+
+    #[test]
+    fn a_door_stands_in_the_same_brick_as_the_wall_beside_it() {
+        let (door, brick) = (mat(Surface::Door), mat(Surface::Brick));
+        for (u, v) in [(10.05, 1.5), (10.95, 2.9), (10.5, 0.05)] {
+            assert_eq!(sample(&door, u, v), sample(&brick, u, v));
+        }
+        let (r, g, b) = sample(&door, 10.5, 2.0);
+        assert!(r > 200 && g < 100 && b < 100, "and its leaf is red, not {:?}", (r, g, b));
     }
 }

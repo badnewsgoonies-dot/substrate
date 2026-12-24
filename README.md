@@ -41,6 +41,7 @@ Adding a new sprite is three small edits: one new file, one line in `sprites/mod
 - `objects.rs` — vector-like container for `Object` with aggregate ambient-light computation
 - `routine.rs` — NPC daily schedules (hour-slot -> activity)
 - `space.rs` — tile grid + DDA raycasting
+- `painted.rs` — painted places: reading one from a file, walking about in it, and drawing it
 - `time.rs` — in-game clock at 72:1 (20 real minutes = 1 game day)
 - `traits.rs` — Openable, Switchable, Powered, LightEmitter, LiquidContainer, LiquidSource, Container, TimeDecayMinutes, TimeDecaySeconds, Cyclable, plus contract tests
 - `world.rs` — single coordinator owning every subsystem
@@ -50,6 +51,14 @@ Adding a new sprite is three small edits: one new file, one line in `sprites/mod
 18 objects + 1 NPC. Bedroom has bed, nightstand (with mug + diary), lamp, dresser, and a painting by the dresser. Kitchen has fridge, stove, sink, coffee maker, book on the counter, plant by the window. Bathroom has toilet, bath-sink, shower, bathtub. One roommate with a daily schedule.
 
 Game starts at 7:14 am with full needs. Neglect it and you will get hungry, tired, dirty, sad — in that order of urgency.
+
+## Outside
+
+The kitchen has a front door. Walk up to it and press E, and it opens on to a painted place read from `places/outside.place`: somewhere every wall, floor and thing was painted beforehand, light and all. No place comes with this repository; without one the door stays shut.
+
+To find it from where the game starts: turn left until you see the standing lamp at the far end of the room, and walk up to it. Then turn right and go through the gap in the wall. The red door is straight ahead, across the kitchen.
+
+WASD walks and Shift hurries, the arrow keys or the mouse turn, E uses what is in front of you, and Esc quits.
 
 ## Build
 

@@ -1,4 +1,7 @@
 /target
+# Painted places are not kept here: see "Outside" in the README.
+/places/
+*.place*
 Cargo.lock.bak
 **/*.rs.bk
 .DS_Store
