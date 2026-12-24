@@ -269,7 +269,11 @@ impl<'a> Shot<'a> {
                 let least = off - s.half / ray.length();
                 let walls = brush.sheer.iter().filter_map(|w| if let What::Upright(hit) = &w.what { Some(hit) } else { None });
                 for wall in brush.solid.iter().chain(walls) {
-                    if wall.t < off && wall.t > least && self.before(s.at, &plan.uprights[wall.which]) { off = wall.t; }
+                    let w = &plan.uprights[wall.which];
+                    // One that is shorter than the thing is wide is the side
+                    // of a box next to it, and can hide it.
+                    let long = (w.b - w.a).length() >= 2.0 * s.half;
+                    if wall.t < off && wall.t > least && long && self.before(s.at, w) { off = wall.t; }
                 }
                 brush.sheer.push(Sheer { off, what: What::Cutout(hit) });
             }

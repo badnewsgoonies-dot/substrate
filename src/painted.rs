@@ -66,17 +66,18 @@ pub struct Level {
 
 /// Something with no flat sides: a cut-out, painted from several ways
 /// round. The picture shown is the one painted from nearest to where the
-/// eye is, and stands facing the way it was painted from. A cut-out with
-/// one picture turns to face the eye.
+/// eye is, and stands facing the way it was painted from. About half way
+/// between two, the one goes over into the other. A cut-out with one
+/// picture turns to face the eye.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Cutout {
     pub at: Vec2,
     pub wide: f32,
     pub bottom: f32,
     pub top: f32,
-    /// How far in front of the thing's middle its pictures stand. The
-    /// nearer that is to where its surface is, the less they jump from
-    /// one to the next.
+    /// How far in front of the thing's middle its pictures stand. Where
+    /// they stand at its middle, the outline of something round stays put
+    /// from one to the next.
     pub reach: f32,
     /// The first of its pictures, which lie one after another.
     pub picture: usize,
@@ -483,6 +484,25 @@ pub(crate) mod tests {
             let east = (W as f32 * 0.5 - turned.tan() * W as f32 * 0.5 / 0.577) as usize;
             assert_eq!(seen(&yard, at(0.5, 3.0), EAST + turned)[(H / 2 + 20) * W + east], color(PINK), "turned {turned}");
         }
+    }
+
+    #[test]
+    fn a_box_hides_what_stands_past_the_end_of_it() {
+        // Before the line its front lies on, but beyond where that ends, as
+        // a sack beside a box is.
+        const PINK: [u8; 4] = [200, 0, 200, 255];
+        let how_much_of_the_box_shows = |sack: bool| {
+            let (mut plan, mut pictures) = (yard(), pictures());
+            plan.cutouts[0] = Cutout { at: at(4.0, 4.2), wide: 0.8, first_way: -3.08, ..plan.cutouts[0].clone() };
+            pictures[5..9].fill(Picture::plain(2, 2, GOLD));
+            if !sack { plan.cutouts.clear(); }
+            plan.uprights.push(Upright { a: at(3.9, 4.5), b: at(3.3, 4.5), top: 1.5, picture: pictures.len(), ..plan.uprights[1].clone() });
+            pictures.push(Picture::plain(2, 2, PINK));
+            let from = seen(&Painted::new(plan, pictures).unwrap(), at(0.5, 4.0), EAST);
+            from.iter().filter(|&&p| p == color(PINK)).count()
+        };
+        assert!(how_much_of_the_box_shows(false) > 100, "it is in sight");
+        assert_eq!(how_much_of_the_box_shows(true), how_much_of_the_box_shows(false));
     }
 
     #[test]
