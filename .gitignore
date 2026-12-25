@@ -1,7 +1,7 @@
 /target
-# Painted places are not kept here: see "Outside" in the README.
-/places/
-*.place*
+# Of the painted places only the one outside the front door is kept here.
+/places/*
+!/places/outside.place
 Cargo.lock.bak
 **/*.rs.bk
 .DS_Store

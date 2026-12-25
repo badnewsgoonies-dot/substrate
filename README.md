@@ -54,9 +54,11 @@ Game starts at 7:14 am with full needs. Neglect it and you will get hungry, tire
 
 ## Outside
 
-The kitchen has a front door. Walk up to it and press E, and it opens on to a painted place read from `places/outside.place`: somewhere every wall, floor and thing was painted beforehand, light and all. No place comes with this repository; without one the door stays shut.
+The kitchen has a front door. Walk up to it and press E, and it opens on to a painted place read from `places/outside.place`: somewhere every wall, floor and thing was painted beforehand, light and all. The one that comes with this repository is a city block at night: the alley behind the kitchen, the avenue it opens on to with both its pavements, and the street across at either end. The red door in the alley is the way home. Without the file the door stays shut.
 
 A place can be far bigger than its pictures would fit in memory all at once: each is unpacked only as large as it shows from where you stand, so what is far off or just come up to may be soft for a moment. What a place's file holds is set out at the top of `src/painted/file.rs`. One painted for an earlier version of the game is not read, and has to be painted again.
+
+`tools/alley-baker` is the painter that made it, and `tools/phone-page` puts the game and a place into one page for a phone.
 
 To find it from where the game starts: turn left until you see the standing lamp at the far end of the room, and walk up to it. Then turn right and go through the gap in the wall. The red door is straight ahead, across the kitchen.
 
