@@ -22,7 +22,7 @@ const OUTSIDE: &str = "places/outside.place";
 /// What the window's title says: the keys, or what there is to do here.
 const KEYS: &str = "substrate \u{b7} WASD walk \u{b7} arrow keys or mouse turn \u{b7} E use \u{b7} Esc quit";
 const AT_THE_DOOR: &str = "substrate \u{b7} press E to open the door";
-const LOCKED: &str = "substrate \u{b7} the front door is locked: places/outside.place is missing or damaged";
+const LOCKED: &str = "substrate \u{b7} the front door is locked: places/outside.place is missing, damaged or painted for another version";
 
 /// Reads what is outside. It is looked for in the folder the program is in
 /// and every folder above that, and then beside the code it was built from.
@@ -30,8 +30,11 @@ fn read_outside() -> Option<Painted> {
     let program = std::env::current_exe().unwrap_or_default();
     let path = program.ancestors().skip(1).map(|folder| folder.join(OUTSIDE)).find(|p| p.is_file())
         .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join(OUTSIDE));
-    let read = std::fs::read(&path).map_err(|e| e.to_string()).and_then(|file| painted::read(&file));
-    read.map_err(|wrong| eprintln!("The front door stays shut. {}: {wrong}", path.display())).ok()
+    let read = std::fs::read(&path).map_err(|e| e.to_string()).and_then(painted::read);
+    let place = read.map_err(|wrong| eprintln!("The front door stays shut. {}: {wrong}", path.display())).ok()?;
+    // Whatever is seen from just outside the door is unpacked before it opens.
+    place.settle(place.plan().door.stand, WIDTH as f32 * 0.5 / (FOV_DEG.to_radians() * 0.5).tan());
+    Some(place)
 }
 
 fn main() {
@@ -143,7 +146,7 @@ fn main() {
 
         // --- Render ---
         match world.out_in() {
-            Some(place) => render::render_painted(&mut frame, place, &world.body, fov_tan, target, interact_pulse),
+            Some(place) => render::render_painted(&mut frame, place, &world.body, world.ground(), fov_tan, target, interact_pulse),
             None => render::render_frame(
                 &mut frame,
                 &world.grid,

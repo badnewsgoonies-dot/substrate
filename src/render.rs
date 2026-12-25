@@ -139,14 +139,15 @@ pub fn render_frame_with(
     apply_vignette(frame);
 }
 
-/// A painted place, as the body in it sees it. Its light was painted with
-/// it, so nothing is laid over it but the crosshair.
+/// A painted place, as the body in it sees it from the ground it stands
+/// on, which is `ground` high. Its light was painted with it, so nothing
+/// is laid over it but the crosshair.
 pub fn render_painted(
-    frame: &mut Frame, place: &Painted, body: &PlayerBody, fov_tan: f32,
+    frame: &mut Frame, place: &Painted, body: &PlayerBody, ground: f32, fov_tan: f32,
     target: Option<Target>, interact_pulse: f32,
 ) {
     let view = View {
-        at: body.pos, height: EYE, angle: body.angle, fov_tan,
+        at: body.pos, height: EYE + ground, angle: body.angle, fov_tan,
         horizon: HEIGHT as f32 * (0.5 + body.bob),
     };
     place.draw(&view, WIDTH, &mut frame.pixels);

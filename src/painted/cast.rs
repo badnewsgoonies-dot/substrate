@@ -6,15 +6,17 @@
 //! furthest first, whatever leans or can be seen through or round.
 
 use std::ops::Range;
+use std::sync::Arc;
 
-use super::{in_parallel, Cutout, Level, Painted, Picture, Sizes, Upright};
+use super::{dot, in_parallel, Cutout, Level, Painted, Picture, Sizes, Upright};
 use crate::space::Vec2;
 
 /// Where a place is looked at from.
 #[derive(Debug, Clone, Copy)]
 pub struct View {
     pub at: Vec2,
-    /// How high the eye is above the floor.
+    /// How high the eye is above where z is 0 in the plan: on ground that
+    /// lies higher or lower, that much more or less than `EYE`.
     pub height: f32,
     pub angle: f32,
     /// How far to the side the edge of the screen looks, a metre ahead.
@@ -43,21 +45,27 @@ const JOIN: f32 = 1e-4;
 
 impl Painted {
     /// Draws the place on a screen `wide` dots across, a row at a time.
+    /// Then it looks out from where the eye is: what it was short of is
+    /// unpacked for the frames to come, and what it has no more use for is
+    /// let go.
     pub fn draw(&self, view: &View, wide: usize, pixels: &mut [u32]) {
         let tall = pixels.len() / wide;
-        let shot = Shot::new(self, *view, wide, tall);
+        let shot = Shot::new(self, self.pictures(), *view, wide, tall);
         let mut columns = vec![0u32; wide * tall];
         let strips = columns.chunks_mut(STRIP * tall).enumerate().collect();
         in_parallel(self.hands, strips, |(i, strip)| shot.strip(i * STRIP, strip));
         for (y, row) in pixels.chunks_exact_mut(wide).enumerate() {
             for (x, p) in row.iter_mut().enumerate() { *p = columns[x * tall + y]; }
         }
+        self.look_out(view.at, view.height, shot.scale, tall);
     }
 }
 
 /// One frame's worth of a place: what is the same for every column.
 struct Shot<'a> {
     place: &'a Painted,
+    /// Its pictures, as large as they are here when the frame begins.
+    pictures: Arc<Vec<Arc<Sizes>>>,
     view: View,
     wide: usize,
     tall: usize,
@@ -136,11 +144,11 @@ impl Brush {
 }
 
 impl<'a> Shot<'a> {
-    fn new(place: &'a Painted, view: View, wide: usize, tall: usize) -> Self {
+    fn new(place: &'a Painted, pictures: Arc<Vec<Arc<Sizes>>>, view: View, wide: usize, tall: usize) -> Self {
         let forward = Vec2::from_angle(view.angle);
         let scale = wide as f32 * 0.5 / view.fov_tan;
         let mut shot = Shot {
-            place, view, wide, tall, forward, scale,
+            place, pictures, view, wide, tall, forward, scale,
             right: Vec2::new(-forward.y, forward.x),
             uprights: vec![], levels: vec![], sheets: vec![], cutouts: vec![], rows: vec![],
         };
@@ -205,7 +213,7 @@ impl<'a> Shot<'a> {
     }
 
     fn column(&self, c: usize, uprights: &[usize], levels: &[usize], cutouts: &[usize], brush: &mut Brush) {
-        let (plan, pictures) = (&self.place.plan, &self.place.pictures);
+        let (plan, pictures) = (&self.place.plan, &self.pictures);
         let ray = self.forward + self.right * ((c as f32 + 0.5 - self.wide as f32 * 0.5) / self.scale);
         brush.off.fill(NOTHING);
         brush.solid.clear();
@@ -230,18 +238,23 @@ impl<'a> Shot<'a> {
         // behind it.
         let mut shut = NOTHING;
         // The nearest thing that stands on the floor and lets nothing through
-        // at its foot: what is behind it does not show below it either.
+        // at its foot: what is behind it does not show below it either. It
+        // goes by the copy the thing is drawn from here, so that what is
+        // seen of its foot and what is seen below it agree.
         let mut stood = UNDERFOOT;
         for s in &brush.sheer {
             let What::Upright(hit) = &s.what else { continue };
-            let (u, full) = (&plan.uprights[hit.which], pictures[plan.uprights[hit.which].picture].full());
-            if u.bottom <= 0.0 && Pair::at(full, hit.along).dot(full.tall as f32)[3] > SOLID { stood = stood.min(hit.t); }
+            let (u, sizes) = (&plan.uprights[hit.which], &pictures[plan.uprights[hit.which].picture]);
+            if !self.stands(hit.which) { continue; }
+            let share = hit.t / self.scale / (u.top - u.bottom);
+            let drawn = sizes.copy(sizes.pick(hit.step * sizes.wide() as f32, share * sizes.tall() as f32));
+            if Pair::at(drawn, hit.along).dot(drawn.tall as f32)[3] > SOLID { stood = stood.min(hit.t); }
         }
         for hit in &brush.solid {
             let u = &plan.uprights[hit.which];
-            if u.bottom <= 0.0 { stood = stood.min(hit.t); }
+            if self.stands(hit.which) { stood = stood.min(hit.t); }
             let top = self.upright(hit, u, &mut brush.color, &mut brush.off);
-            if top <= 0.0 && u.bottom <= 0.0 { shut = hit.t; break; }
+            if top <= 0.0 && self.stands(hit.which) { shut = hit.t; break; }
         }
         for &i in levels {
             let l = &plan.levels[i];
@@ -249,10 +262,10 @@ impl<'a> Shot<'a> {
             if span.0 >= shut { continue; }
             if pictures[l.picture].has_holes() {
                 // What stands on it is drawn after it.
-                let off = if l.z > 0.0 || l.underside { 0.5 * (span.0 + span.1) } else { UNDERFOOT };
+                let off = if self.lies(i) { UNDERFOOT } else { 0.5 * (span.0 + span.1) };
                 brush.sheer.push(Sheer { off, what: What::Level(i, span) });
             } else {
-                self.level(l, ray, span, stood, &mut brush.color, &mut brush.off);
+                self.level(i, ray, span, stood, &mut brush.color, &mut brush.off);
             }
         }
         self.beyond(ray, &mut brush.color, &brush.off);
@@ -292,10 +305,20 @@ impl<'a> Shot<'a> {
                     self.veil(hit, *off, (s.bottom, s.top), &pictures[s.picture], (s.strength, s.much), color, offs);
                 }
                 What::Leaning(i, span) if span.0 < shut => self.leaning(&plan.uprights[*i], ray, *span, color, offs),
-                What::Level(i, span) if span.0 < shut => self.level(&plan.levels[*i], ray, *span, stood, color, offs),
+                What::Level(i, span) if span.0 < shut => self.level(*i, ray, *span, stood, color, offs),
                 _ => {}
             }
         }
+    }
+
+    /// Whether an upright side stands on the ground there, or in it.
+    fn stands(&self, which: usize) -> bool { self.place.plan.uprights[which].bottom <= self.place.under.0[which] }
+
+    /// Whether a level side lies on the ground there or below it, and not
+    /// over it as a shelf does.
+    fn lies(&self, which: usize) -> bool {
+        let l = &self.place.plan.levels[which];
+        !l.underside && l.z <= self.place.under.1[which]
     }
 
     /// Whether something is on the same side of a wall as the eye.
@@ -337,9 +360,9 @@ impl<'a> Shot<'a> {
         let top = self.row(u.top, hit.t);
         let rows = self.between(top, self.row(u.bottom, hit.t));
         if rows.is_empty() { return top; }
-        let sizes = &self.place.pictures[u.picture];
+        let sizes = &self.pictures[u.picture];
         let share = hit.t / self.scale / (u.top - u.bottom); // how much of its height a row is
-        let copy = sizes.copy(sizes.pick(hit.step * sizes.full().wide as f32, share * sizes.full().tall as f32));
+        let copy = sizes.copy(sizes.pick(hit.step * sizes.wide() as f32, share * sizes.tall() as f32));
         let pair = Pair::at(copy, hit.along);
         let (left, air) = self.air(hit.t);
         let step = share * copy.tall as f32;
@@ -363,7 +386,7 @@ impl<'a> Shot<'a> {
         color: &mut [[f32; 3]], offs: &mut [f32],
     ) {
         let share = hit.t / self.scale / (top - bottom);
-        let which = sizes.pick(hit.step * sizes.full().wide as f32, share * sizes.full().tall as f32);
+        let which = sizes.pick(hit.step * sizes.wide() as f32, share * sizes.tall() as f32);
         let copy = sizes.copy(which);
         let step = share * copy.tall as f32;
         let (top, foot) = (self.row(top, hit.t), self.row(bottom, hit.t));
@@ -415,8 +438,8 @@ impl<'a> Shot<'a> {
         let (t, x, y) = on(ray, middle);
         let (_, x1, y1) = on(ray, middle + 1.0);
         let (_, x2, y2) = on(ray + self.right * (1.0 / self.scale), middle);
-        let sizes = &self.place.pictures[u.picture];
-        let (wide, tall) = (sizes.full().wide as f32, sizes.full().tall as f32);
+        let sizes = &self.pictures[u.picture];
+        let (wide, tall) = (sizes.wide() as f32, sizes.tall() as f32);
         let copy = sizes.copy(sizes.pick((x1 - x).abs().max((x2 - x).abs()) * wide, (y1 - y).abs().max((y2 - y).abs()) * tall));
         let (left, air) = self.air(t);
         for r in rows {
@@ -429,16 +452,16 @@ impl<'a> Shot<'a> {
     }
 
     /// Draws a level side along the part of the ray that is over it.
-    fn level(&self, l: &Level, ray: Vec2, (from, to): Span, stood: f32, color: &mut [[f32; 3]], off: &mut [f32]) {
+    fn level(&self, which: usize, ray: Vec2, (from, to): Span, stood: f32, color: &mut [[f32; 3]], off: &mut [f32]) {
+        let (l, lies) = (&self.place.plan.levels[which], self.lies(which));
         let drop = (self.view.height - l.z) * self.scale;
         let (a, b) = (self.view.horizon + drop / to, self.view.horizon + drop / from);
         let rows = self.between(a.min(b), a.max(b));
         let Some((_, at)) = self.rows.iter().find(|(z, _)| *z == l.z) else { return };
-        let sizes = &self.place.pictures[l.picture];
+        let sizes = &self.pictures[l.picture];
         let size = l.to - l.from;
-        let full = sizes.full();
         // Dots to a metre: x goes down its picture, and y across it.
-        let (down, across) = (full.tall as f32 / size.x, full.wide as f32 / size.y);
+        let (down, across) = (sizes.tall() as f32 / size.x, sizes.wide() as f32 / size.y);
         let start = self.view.at - l.from;
         for r in rows {
             let (t, left) = at[r];
@@ -451,14 +474,13 @@ impl<'a> Shot<'a> {
             let on = start + ray * t;
             let p = Pair::at(copy, on.y / size.y).dot(on.x / size.x * copy.tall as f32 - 0.5);
             lay(&mut color[r], p, left, self.place.plan.air.color.map(|c| c * (1.0 - left)));
-            if p[3] > SOLID { off[r] = if l.z > 0.0 || l.underside { t } else if t < stood { stood } else { UNDERFOOT }; }
+            if p[3] > SOLID { off[r] = if !lies { t } else if t < stood { stood } else { UNDERFOOT }; }
         }
     }
 
     /// The picture of a cut-out that was painted from nearest to where the
     /// eye is. About half way between two, the one goes over into the other.
     fn turned(&self, c: &Cutout) -> [Option<Sheet>; 2] {
-        use std::f32::consts::{PI, TAU};
         let to = self.view.at - c.at;
         let way = to.y.atan2(to.x);
         // It is gone before the eye is in the middle of it.
@@ -473,14 +495,11 @@ impl<'a> Shot<'a> {
             }
         };
         if c.ways < 2 { return [Some(sheet(way, 0, 1.0)), None]; }
-        // How many pictures round from the middle one, whichever way
-        // round is shorter.
-        let last = c.ways as f32 - 1.0;
-        let round = (way - c.first_way - c.step * last * 0.5 + PI).rem_euclid(TAU) - PI;
-        let at = (round / c.step + last * 0.5).clamp(0.0, last);
-        let k = at.floor().min(last - 1.0);
+        let (at, last) = (way_about(c, self.view.at), c.ways as f32 - 1.0);
+        // After the last comes the first again, where they go right round.
+        let k = if goes_right_round(c) { at.floor() } else { at.floor().min(last - 1.0) };
         let next = ((at - k - 0.5) / GOES_OVER + 0.5).clamp(0.0, 1.0);
-        let one = |k: f32, much: f32| (much > 0.0).then(|| sheet(c.first_way + c.step * k, k as usize, much));
+        let one = |k: f32, much: f32| (much > 0.0).then(|| sheet(c.first_way + c.step * k, k as usize % c.ways, much));
         [one(k, 1.0 - next), one(k + 1.0, next)]
     }
 
@@ -494,7 +513,8 @@ impl<'a> Shot<'a> {
         } else {
             (3, -ray.y, ray.x)
         };
-        let copy = self.place.pictures[self.place.plan.far[which]].full();
+        let far = &self.pictures[self.place.plan.far[which]];
+        let copy = far.copy(far.pick(0.0, 0.0));
         let pair = Pair::at(copy, 0.5 + 0.5 * aside / ahead);
         let step = copy.wide as f32 * 0.5 / self.scale / ahead;
         let mut y = copy.tall as f32 * 0.5 + (0.5 - self.view.horizon) * step - 0.5;
@@ -550,7 +570,48 @@ impl<'a> Pair<'a> {
     }
 }
 
-fn dot(a: Vec2, b: Vec2) -> f32 { a.x * b.x + a.y * b.y }
+/// Whether a cut-out's pictures were painted from all the way round it, so
+/// that the one after the last is the first.
+fn goes_right_round(c: &Cutout) -> bool {
+    c.ways > 2 && (c.step.abs() * c.ways as f32 - std::f32::consts::TAU).abs() < 0.02
+}
+
+/// How many of its pictures round from the first a cut-out is looked at
+/// from, whichever way round is shorter: a whole number where it is from
+/// just where one of them was painted.
+fn way_about(c: &Cutout, eye: Vec2) -> f32 {
+    use std::f32::consts::{PI, TAU};
+    let (to, last) = (eye - c.at, c.ways as f32 - 1.0);
+    let way = to.y.atan2(to.x);
+    if goes_right_round(c) {
+        // Round from the first the way the steps go, and less than a turn:
+        // steps that do not quite add up to one put it out by no more.
+        let round = ((way - c.first_way) * c.step.signum()).rem_euclid(TAU);
+        return (round / c.step.abs()).rem_euclid(c.ways as f32);
+    }
+    let round = (way - c.first_way - c.step * last * 0.5 + PI).rem_euclid(TAU) - PI;
+    (round / c.step + last * 0.5).clamp(0.0, last)
+}
+
+/// The pictures of a cut-out that an eye near `eye` sees or may see next:
+/// those round about the one it is looked at from, there and `aside` to
+/// either side of there, where it may be quite another.
+pub(super) fn ways_about(c: &Cutout, eye: Vec2, aside: f32) -> impl Iterator<Item = usize> {
+    let (ways, right_round, to) = (c.ways, goes_right_round(c), eye - c.at);
+    let across = Vec2::new(-to.y, to.x) * (aside / to.length().max(aside));
+    let at = [eye - across, eye, eye + across].map(|eye| if ways < 2 { 0.0 } else { way_about(c, eye) });
+    at.into_iter().flat_map(move |at| {
+        let (from, to) = if ways < 2 {
+            (0, 1)
+        } else if right_round {
+            (at.floor() as usize + ways - 1, at.floor() as usize + ways + 3)
+        } else {
+            ((at.floor() as usize).saturating_sub(1), (at.ceil() as usize + 2).min(ways))
+        };
+        (from..to).map(move |k| k % ways)
+    })
+}
+
 fn cross(a: Vec2, b: Vec2) -> f32 { a.x * b.y - a.y * b.x }
 
 /// Lays a dot that may be seen through over what is behind it: `left` of

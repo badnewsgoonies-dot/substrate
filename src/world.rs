@@ -19,6 +19,9 @@ use crate::traits::Openable;
 /// How near to a wall the player comes at home.
 const PAD: f32 = 0.22;
 
+/// How fast the eye follows a step up or down, in metres a second.
+const KNEE: f32 = 1.2;
+
 /// Just inside the front door, facing in.
 const DOORMAT: (Vec2, f32) = (Vec2::new(10.5, 14.2), -std::f32::consts::FRAC_PI_2);
 
@@ -35,6 +38,8 @@ pub struct World {
     /// Whether the player is out there. Everyone else stays home, where
     /// life goes on.
     is_out: bool,
+    /// How high the ground is that the player stands on out there.
+    ground: f32,
     last_total_minutes: u64,
 }
 
@@ -102,7 +107,7 @@ impl World {
         objects.tick_time(&clock);
         let last_total_minutes = clock_total_minutes(&clock);
 
-        Self { grid, body, objects, npcs, mind, clock, outside: None, is_out: false, last_total_minutes }
+        Self { grid, body, objects, npcs, mind, clock, outside: None, is_out: false, ground: 0.0, last_total_minutes }
     }
 
     /// Where the player is, if that is outside.
@@ -110,10 +115,18 @@ impl World {
         self.outside.as_ref().filter(|_| self.is_out)
     }
 
-    /// The player walks, on whatever ground they are on.
+    /// How high the ground under the player is, where they are outside.
+    pub fn ground(&self) -> f32 { self.ground }
+
+    /// The player walks, on whatever ground they are on. Outside, where the
+    /// ground drops or rises, the eye follows as fast as a knee bends.
     pub fn walk(&mut self, forward_amt: f32, right_amt: f32, dt: f32) {
         match &self.outside {
-            Some(place) if self.is_out => self.body.walk(place, forward_amt, right_amt, GIRTH, dt),
+            Some(place) if self.is_out => {
+                self.body.walk(place, forward_amt, right_amt, GIRTH, dt);
+                let (to, by) = (place.plan().ground(self.body.pos), (KNEE * dt).max(0.0));
+                self.ground += (to - self.ground).clamp(-by, by);
+            }
             _ => self.body.walk(&self.grid, forward_amt, right_amt, PAD, dt),
         }
     }
@@ -124,6 +137,7 @@ impl World {
         let Some(place) = &self.outside else { return };
         let door = &place.plan().door;
         let (at, facing) = if self.is_out { DOORMAT } else { (door.stand, door.facing) };
+        self.ground = place.plan().ground(door.stand);
         self.is_out = !self.is_out;
         self.body.pos = at;
         self.body.angle = facing;
@@ -361,6 +375,57 @@ mod tests {
         assert_eq!(w.resolve_target(0.58), Some(Target::Door));
         w.body.pos.y -= 1.5;
         assert_eq!(w.resolve_target(0.58), None, "it is still ahead, but too far off");
+    }
+
+    #[test]
+    fn the_eye_goes_down_a_step_in_the_ground_a_little_at_a_time() {
+        use crate::painted::tests::{pictures, yard};
+        let mut plan = yard();
+        // The far half of the yard lies lower.
+        plan.grounds.push((Vec2::new(0.0, 0.0), Vec2::new(6.0, 3.0), -0.25));
+        let mut w = World::new_apartment();
+        w.outside = Some(Painted::new(plan, pictures()).unwrap());
+        w.use_door();
+        assert_eq!(w.ground(), 0.0);
+        let mut heights = vec![];
+        while w.body.pos.y > 1.5 {
+            w.walk(0.03, 0.0, 1.0 / 60.0);
+            heights.push(w.ground());
+        }
+        let steps = heights.iter().filter(|h| **h < 0.0 && **h > -0.25).count();
+        assert!(steps >= 3, "down in {steps} steps");
+        assert_eq!(heights.last(), Some(&-0.25));
+        assert!(heights.windows(2).all(|h| h[1] <= h[0]), "and never up again on the way");
+    }
+
+    #[test]
+    fn whoever_comes_out_of_the_door_stands_on_the_ground_that_is_there() {
+        use crate::painted::tests::{pictures, yard};
+        let mut plan = yard();
+        // All of the yard lies a little lower than where its plan starts.
+        plan.grounds.push((Vec2::new(0.0, 0.0), Vec2::new(6.0, 6.0), -0.25));
+        let mut w = World::new_apartment();
+        w.outside = Some(Painted::new(plan, pictures()).unwrap());
+        w.use_door();
+        assert_eq!(w.ground(), -0.25, "at once, and not a little at a time");
+    }
+
+    #[test]
+    fn from_lower_ground_a_wall_is_seen_from_lower_down() {
+        use crate::render::{render_painted, Frame, HEIGHT, WIDTH};
+        let yard = crate::painted::tests::painted_yard();
+        // Five metres from the green wall and looking at it: a metre of it
+        // is this many dots.
+        let body = PlayerBody::new(Vec2::new(3.5, 1.0), std::f32::consts::FRAC_PI_2);
+        let metre = WIDTH as f32 * 0.5 / 0.577 / 5.0;
+        let mut frame = Frame::new();
+        let mut foot = |ground: f32| {
+            render_painted(&mut frame, &yard, &body, ground, 0.577, None, 0.0);
+            (0..HEIGHT).rfind(|&y| frame.pixels[y * WIDTH + 100] == 0x00c800).unwrap() as f32 + 1.0
+        };
+        let (level, lower) = (foot(0.0), foot(-0.25));
+        assert!((level - (HEIGHT as f32 * 0.5 + crate::painted::EYE * metre)).abs() <= 1.0, "its foot at {level}");
+        assert!((lower - (HEIGHT as f32 * 0.5 + (crate::painted::EYE - 0.25) * metre)).abs() <= 1.0, "and at {lower} from a quarter of a metre lower");
     }
 
     #[test]
