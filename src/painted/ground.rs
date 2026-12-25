@@ -7,17 +7,49 @@ impl Ground for Painted {
     fn step(&self, from: Vec2, by: Vec2, pad: f32) -> Vec2 { self.plan.step(from, by, pad) }
 }
 
+/// How far back a step may take a body, as a part of how far it meant to
+/// go: round a corner it is turned aside, and a little back.
+const BACK: f32 = 0.05;
+/// How far a body goes at once. A longer step is taken a little at a time,
+/// so that it ends where short ones would, however long a frame takes: but
+/// in no more parts than this, however long it is.
+const A_LITTLE: f32 = 0.03;
+const PARTS: f32 = 64.0;
+
 impl Plan {
     /// Where a body ends up that is `pad` across from its middle to its
     /// edge. It is pushed out of whatever it walks into, so that it slides
     /// along a wall and round a corner, and stays where it is if there is
     /// no room for it.
     fn step(&self, from: Vec2, by: Vec2, pad: f32) -> Vec2 {
+        let n = (by.length() / A_LITTLE).ceil().clamp(1.0, PARTS);
+        let (mut at, mut free) = (from, true);
+        for i in 1..=n as usize {
+            // Where nothing has been in its way it goes just as far as
+            // was asked, and not by many small sums.
+            let want = if free { from + by * (i as f32 / n) } else { at + by * (1.0 / n) };
+            let to = self.a_little(at, want - at, pad);
+            free = free && to == at + (want - at);
+            at = if free { want } else { to };
+        }
+        at
+    }
+
+    /// One step, short enough to be taken at once.
+    fn a_little(&self, from: Vec2, by: Vec2, pad: f32) -> Vec2 {
         let mut to = from + by;
         for _ in 0..12 {
             match self.push(to, pad) {
                 Some(push) => to = to + push,
-                None => return to,
+                None => {
+                    // Pushed back the way it came, it stays where it is.
+                    // In a nook between two things each pushes it back
+                    // against the other, and it would go to and fro for
+                    // as long as it is pressed in.
+                    let gone = to - from;
+                    let back = gone.x * by.x + gone.y * by.y < 0.0 && gone.length() > BACK * by.length();
+                    return if back { from } else { to };
+                }
             }
         }
         from
@@ -92,6 +124,50 @@ mod tests {
         for _ in 0..80 { at = yard.step(at, Vec2::new(0.05, 0.0), PAD); }
         assert!(at.x < 4.0, "it does not fit, but is at {}", at.x);
         assert!(yard.push(at, PAD).is_none(), "and it is not left inside anything");
+    }
+
+    #[test]
+    fn a_body_pressed_into_a_nook_between_two_things_comes_to_rest() {
+        // The end of a thin wall, and a post that stands a little way off
+        // it and a little proud of it.
+        let mut yard = yard();
+        yard.boxes.truncate(4);
+        let nook = Vec2::new(3.0, 3.0);
+        yard.boxes.push((nook + Vec2::new(-0.3, -2.0), nook + Vec2::new(-0.28, -0.25)));
+        yard.boxes.push((nook + Vec2::new(-0.45, -0.2), nook + Vec2::new(-0.35, 1.4)));
+        let mut restless = vec![];
+        for k in 0..64 {
+            // Walked into from all ways, and run into: with frames as
+            // short as they should be, and several times as long.
+            for by in [0.03, 0.053, 0.107, 0.16] {
+                let way = Vec2::from_angle(k as f32 * 0.0982) * by;
+                let mut at = nook + Vec2::new(0.4, 0.1);
+                for _ in 0..90 { at = yard.step(at, way, PAD); }
+                // To and fro is a step back the way it has just come.
+                let (mut last, mut back) = (Vec2::new(0.0, 0.0), 0);
+                for _ in 0..30 {
+                    let next = yard.step(at, way, PAD);
+                    let gone = next - at;
+                    if gone.x * last.x + gone.y * last.y < -1e-8 { back += 1; }
+                    (at, last) = (next, gone);
+                }
+                if back > 2 { restless.push((k, by, back)); }
+            }
+        }
+        assert!(restless.is_empty(), "it goes to and fro: {restless:?}");
+    }
+
+    #[test]
+    fn a_step_of_any_length_is_soon_taken() {
+        let yard = yard();
+        let from = Vec2::new(3.0, 3.0);
+        for by in [0.0, 1e-9, 0.5, 40.0, 1e9, f32::MAX, f32::INFINITY, f32::NAN] {
+            for way in [Vec2::new(1.0, 0.0), Vec2::new(-0.6, 0.8)] {
+                yard.step(from, way * by, PAD);
+            }
+        }
+        // Nowhere to go is where it is.
+        assert_eq!(yard.step(from, Vec2::new(0.0, 0.0), PAD), from);
     }
 
     #[test]
