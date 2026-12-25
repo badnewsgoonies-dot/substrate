@@ -1,15 +1,15 @@
 //! Where a body can stand in a painted place, and the way back in.
 
-use super::{Painted, Plan};
+use super::{dot, Painted, Plan};
 use crate::space::{Ground, Vec2};
 
 impl Ground for Painted {
     fn step(&self, from: Vec2, by: Vec2, pad: f32) -> Vec2 { self.plan.step(from, by, pad) }
 }
 
-/// How far back a step may take a body, as a part of how far it meant to
-/// go: round a corner it is turned aside, and a little back.
-const BACK: f32 = 0.05;
+/// How much of a step a body that is pushed aside has to gain by it to go on
+/// without a look at where the next one would take it.
+const GAINS: f32 = 0.3;
 /// How far a body goes at once. A longer step is taken a little at a time,
 /// so that it ends where short ones would, however long a frame takes: and
 /// in no more parts than this, so that the longest step there is is this
@@ -44,27 +44,37 @@ impl Plan {
         at
     }
 
-    /// One step, short enough to be taken at once.
-    fn a_little(&self, from: Vec2, by: Vec2, pad: f32) -> Vec2 {
+    /// Where a short step ends once the body has been pushed out of whatever
+    /// is in its way, if there is room for it anywhere near, and whether
+    /// anything was.
+    fn pushed(&self, from: Vec2, by: Vec2, pad: f32) -> Option<(Vec2, bool)> {
         let mut to = from + by;
-        for _ in 0..12 {
+        for pushes in 0..12 {
             match self.push(to, pad) {
                 Some(push) => to = to + push,
-                None => {
-                    // Pushed back the way it came, it stays where it is.
-                    // In a nook between two things each pushes it back
-                    // against the other, and it would go to and fro for
-                    // as long as it is pressed in.
-                    // Turned aside at a corner it may be back by a hair,
-                    // which is the slack the pushes leave, and still slides.
-                    let gone = to - from;
-                    let along = gone.x * by.x + gone.y * by.y;
-                    let back = along < -SLACK * by.length() && gone.length() > BACK * by.length();
-                    return if back { from } else { to };
-                }
+                None => return Some((to, pushes > 0)),
             }
         }
-        from
+        None
+    }
+
+    /// One step, short enough to be taken at once.
+    fn a_little(&self, from: Vec2, by: Vec2, pad: f32) -> Vec2 {
+        let Some((to, aside)) = self.pushed(from, by, pad) else { return from };
+        let (gone, long) = (to - from, by.length());
+        let along = dot(gone, by);
+        if !aside || along >= GAINS * long * long { return to; }
+        // Pushed back the way it came, it stays where it is.
+        if along < -SLACK * long { return from; }
+        // It has gained next to nothing. Along a wall or round a corner the
+        // next step goes on the same way, and against a wall it goes
+        // nowhere. In a nook between two things it comes back again, and
+        // would go to and fro for as long as the body is pressed in: there
+        // it stays.
+        match self.pushed(to, by, pad) {
+            Some((next, _)) if dot(next - to, gone) >= -1.0e-3 * dot(gone, gone) => to,
+            _ => from,
+        }
     }
 
     /// The way out of whatever a body at `p` is deepest into.
@@ -167,6 +177,30 @@ mod tests {
             }
         }
         assert!(restless.is_empty(), "it goes to and fro: {restless:?}");
+    }
+
+    #[test]
+    fn a_body_pressed_at_a_slot_too_narrow_for_it_comes_to_rest() {
+        // A thin plate and a block beside it, a little further out.
+        for (x, y, way, by) in [(0.405, -0.009, 1.354f32, 0.053), (0.518, -0.287, 0.801, 0.03), (0.39, -0.054, 1.258, 0.03), (0.62, -0.251, 0.797, 0.03)] {
+            let mut yard = yard();
+            yard.boxes.truncate(4);
+            let (plate, block) = (Vec2::new(3.0, 3.0), Vec2::new(3.0 + x, 3.0 + y));
+            yard.boxes.push((plate, plate + Vec2::new(0.36, 0.02)));
+            yard.boxes.push((block, block + Vec2::new(0.4, 0.5)));
+            for aside in 0..20 {
+                let mut at = Vec2::new(2.9 + 0.04 * aside as f32, 2.4);
+                let step = Vec2::from_angle(way) * by;
+                for _ in 0..100 { at = yard.step(at, step, PAD); }
+                let (mut last, mut back) = (Vec2::new(0.0, 0.0), 0);
+                for _ in 0..100 {
+                    let to = yard.step(at, step, PAD);
+                    if dot(to - at, last) < 0.0 { back += 1; }
+                    (last, at) = (to - at, to);
+                }
+                assert!(back < 3, "it goes to and fro {back} times at {at:?}, beside a block {x} along and {y} out");
+            }
+        }
     }
 
     #[test]
