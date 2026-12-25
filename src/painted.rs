@@ -25,6 +25,10 @@ mod cast;
 mod file;
 mod ground;
 mod picture;
+#[cfg(test)]
+mod tried;
+#[cfg(test)]
+mod tried_again;
 
 pub use cast::View;
 pub use file::{read, write};
