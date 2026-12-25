@@ -1,0 +1,11 @@
+[package]
+name = "substrate"
+version = "0.8.0"
+edition = "2021"
+
+# The game's own code, without the window it opens on a computer.
+[lib]
+path = "../../../src/lib.rs"
+
+[dependencies]
+miniz_oxide = "0.9"

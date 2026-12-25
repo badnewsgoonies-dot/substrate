@@ -1,0 +1,5 @@
+/target
+/kept*
+/out
+*.png
+*.place

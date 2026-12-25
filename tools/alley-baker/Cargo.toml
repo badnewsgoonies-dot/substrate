@@ -1,0 +1,17 @@
+[package]
+name = "alley-baker"
+version = "0.1.0"
+edition = "2021"
+
+# Paints a stretch of the film's avenue once, with the alley off it, a flat side at a time, with the film's own painter
+# and lamps, and writes the place file that the game walks round in. It wants the film's repository, `heiscoming-main`,
+# in a folder beside this one's: see README.md.
+
+[dependencies]
+alley = { path = "../../../heiscoming-main/44-alley-at-night" }
+street = { path = "../../../heiscoming-main/41-street-in-rust" }
+substrate = { path = "../.." }
+
+[profile.release]
+opt-level = 3
+debug = false
