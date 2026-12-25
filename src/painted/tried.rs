@@ -396,7 +396,7 @@ fn a_cut_out_with_any_steps_at_all_is_drawn_from_anywhere() {
         let ways = dice.one_of(&[1usize, 2, 3, 3, 4, 7, 16, 20]);
         let even = TAU / ways as f32;
         let step = dice.one_of(&[even, -even, even + 0.0199, even - 0.0199, -even - 0.02, 1e-6, -1e-6, 1e-30, 6.0, -6.0, TAU, -TAU, 9_000.0, even * 2.0, even * 0.5, std::f32::consts::PI, -std::f32::consts::PI]);
-        let first_way = dice.one_of(&[0.0, -0.0, 3.1415927, -3.1415927, 1.0, 9_999.0, -9_999.0, 1e-30]);
+        let first_way = dice.one_of(&[0.0, -0.0, std::f32::consts::PI, -std::f32::consts::PI, 1.0, 9_999.0, -9_999.0, 1e-30]);
         let (mut plan, mut pictures) = field();
         let post = at(20.0, dice.one_of(&[0.0, 20.0]));
         plan.cutouts.push(Cutout {

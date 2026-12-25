@@ -11,10 +11,14 @@ impl Ground for Painted {
 /// go: round a corner it is turned aside, and a little back.
 const BACK: f32 = 0.05;
 /// How far a body goes at once. A longer step is taken a little at a time,
-/// so that it ends where short ones would, however long a frame takes: but
-/// in no more parts than this, however long it is.
+/// so that it ends where short ones would, however long a frame takes: and
+/// in no more parts than this, so that the longest step there is is this
+/// many little ones.
 const A_LITTLE: f32 = 0.03;
 const PARTS: f32 = 64.0;
+/// How far the pushes may leave a body inside a thing: no further back
+/// than this is not back at all.
+const SLACK: f32 = 1.0e-4;
 
 impl Plan {
     /// Where a body ends up that is `pad` across from its middle to its
@@ -22,6 +26,11 @@ impl Plan {
     /// along a wall and round a corner, and stays where it is if there is
     /// no room for it.
     fn step(&self, from: Vec2, by: Vec2, pad: f32) -> Vec2 {
+        // A step that is no number is no step, and a body does not leap:
+        // of a step longer than the longest, only the first of it is taken.
+        let long = by.length();
+        if !long.is_finite() { return from; }
+        let by = if long > A_LITTLE * PARTS { by * (A_LITTLE * PARTS / long) } else { by };
         let n = (by.length() / A_LITTLE).ceil().clamp(1.0, PARTS);
         let (mut at, mut free) = (from, true);
         for i in 1..=n as usize {
@@ -46,8 +55,11 @@ impl Plan {
                     // In a nook between two things each pushes it back
                     // against the other, and it would go to and fro for
                     // as long as it is pressed in.
+                    // Turned aside at a corner it may be back by a hair,
+                    // which is the slack the pushes leave, and still slides.
                     let gone = to - from;
-                    let back = gone.x * by.x + gone.y * by.y < 0.0 && gone.length() > BACK * by.length();
+                    let along = gone.x * by.x + gone.y * by.y;
+                    let back = along < -SLACK * by.length() && gone.length() > BACK * by.length();
                     return if back { from } else { to };
                 }
             }
@@ -158,16 +170,42 @@ mod tests {
     }
 
     #[test]
-    fn a_step_of_any_length_is_soon_taken() {
+    fn a_step_of_any_length_is_soon_taken_and_goes_through_nothing() {
         let yard = yard();
         let from = Vec2::new(3.0, 3.0);
         for by in [0.0, 1e-9, 0.5, 40.0, 1e9, f32::MAX, f32::INFINITY, f32::NAN] {
             for way in [Vec2::new(1.0, 0.0), Vec2::new(-0.6, 0.8)] {
-                yard.step(from, way * by, PAD);
+                let to = yard.step(from, way * by, PAD);
+                assert!(to.x.is_finite() && to.y.is_finite(), "a step of {by} leaves it at {to:?}");
+                assert!((to - from).length() <= A_LITTLE * PARTS + 1e-3, "a step of {by} takes it {} m", (to - from).length());
+                assert!(yard.push(to, PAD).is_none(), "a step of {by} leaves it inside something, at {to:?}");
             }
         }
-        // Nowhere to go is where it is.
+        // Nowhere to go is where it is, and so is a step that is no number.
         assert_eq!(yard.step(from, Vec2::new(0.0, 0.0), PAD), from);
+        assert_eq!(yard.step(from, Vec2::new(f32::NAN, 0.1), PAD), from);
+    }
+
+    #[test]
+    fn a_body_that_meets_a_corner_almost_square_on_slides_round_it() {
+        // A hair inside its reach of the corner, as the pushes may leave
+        // it, and walking at the corner a few degrees off straight.
+        let mut yard = yard();
+        yard.boxes.truncate(4);
+        let corner = Vec2::new(3.0, 3.0);
+        yard.boxes.push((corner, corner + Vec2::new(1.5, 1.5)));
+        let mut stood = vec![];
+        for degrees in [2.0f32, 3.0, 3.2, 4.0, 5.0, -3.0] {
+            for by in [0.03, 0.053] {
+                let out = Vec2::from_angle(std::f32::consts::PI * 1.25);
+                let start = corner + out * (PAD - 0.9 * SLACK);
+                let way = Vec2::from_angle(std::f32::consts::PI * 0.25 + degrees.to_radians()) * by;
+                let mut at = start;
+                for _ in 0..40 { at = yard.step(at, way, PAD); }
+                if (at - start).length() < 0.05 { stood.push((degrees, by, (at - start).length())); }
+            }
+        }
+        assert!(stood.is_empty(), "it stands at the corner: {stood:?}");
     }
 
     #[test]
