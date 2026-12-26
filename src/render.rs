@@ -14,6 +14,7 @@ use crate::body::PlayerBody;
 use crate::interact::Target;
 use crate::kinds::{LightContribution, Object};
 use crate::objects::Objects;
+use crate::painted::{Painted, View, EYE};
 use crate::people::Npc;
 use crate::space::{cast_ray, RaySide, Tile, TileGrid, Vec2};
 use crate::texture::{sample, Material, Surface};
@@ -23,13 +24,15 @@ mod sprites;
 
 /// The world's art budget: each tile kind -> a procedural material
 /// (a few bytes). Walls are textured by sampling this at the ray hit,
-/// so there are no stored wall textures anywhere.
+/// so there are no stored wall textures anywhere at home.
 fn material_for(tile: Tile) -> Material {
     match tile {
         Tile::BEDROOM => Material { surface: Surface::Wood, seed: 7, tint: (196, 150, 96) },
         Tile::KITCHEN => Material { surface: Surface::Brick, seed: 19, tint: (150, 120, 110) },
         Tile::DOORFRAME => Material { surface: Surface::Plaster, seed: 3, tint: (172, 158, 138) },
         Tile::BATHROOM => Material { surface: Surface::Tile, seed: 11, tint: (210, 222, 230) },
+        // The kitchen's own brick, with a door in it.
+        Tile::FRONT_DOOR => Material { surface: Surface::Door, ..material_for(Tile::KITCHEN) },
         _ => Material { surface: Surface::Plaster, seed: 1, tint: (180, 180, 180) },
     }
 }
@@ -134,6 +137,21 @@ pub fn render_frame_with(
     apply_ambient_tint(frame, &ambient);
     draw_crosshair(frame, target, interact_pulse);
     apply_vignette(frame);
+}
+
+/// A painted place, as the body in it sees it from the ground it stands
+/// on, which is `ground` high. Its light was painted with it, so nothing
+/// is laid over it but the crosshair.
+pub fn render_painted(
+    frame: &mut Frame, place: &Painted, body: &PlayerBody, ground: f32, fov_tan: f32,
+    target: Option<Target>, interact_pulse: f32,
+) {
+    let view = View {
+        at: body.pos, height: EYE + ground, angle: body.angle, fov_tan,
+        horizon: HEIGHT as f32 * (0.5 + body.bob),
+    };
+    place.draw(&view, WIDTH, &mut frame.pixels);
+    draw_crosshair(frame, target, interact_pulse);
 }
 
 fn apply_ambient_tint(frame: &mut Frame, ambient: &LightContribution) {

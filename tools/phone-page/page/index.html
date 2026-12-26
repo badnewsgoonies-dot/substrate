@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>Walk the block</title>
+<meta name="claude:search" content="A first-person walk round a painted city block at night: an alley, the avenue it opens on to, and the corners at either end. Move with two thumbs on a phone, or with W A S D and the arrow keys on a computer, and go in and out by the red door in the alley. A small 3D walking game in flat colours, like an old ray-casting shooter without the shooting.">
+<style>
+* { box-sizing: border-box; margin: 0 }
+html, body {
+  height: 100%; overflow: hidden; overscroll-behavior: none; touch-action: none;
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+  background: #05070c; color: #e9ecf6; font: 600 17px/1.35 system-ui, sans-serif;
+}
+body { position: fixed; inset: 0; color-scheme: dark }
+#game { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: block }
+.under #game { top: env(safe-area-inset-top, 0px); transform: translate(-50%, 0) }
+#says, .says { position: absolute; left: 16px; right: 16px; top: 42%; text-align: center; text-wrap: balance }
+#says.over { padding: 14px 18px; border-radius: 14px; background: rgb(5 7 12 / .85) }
+#says.hint { top: auto; bottom: 5% }
+.under #says.hint { top: calc(env(safe-area-inset-top, 0px) + 100vw / 1.6 + 28px); bottom: auto }
+/* what a notch and the rounded corners leave to the sides, for the thumbs' circles to keep clear of */
+#sides { position: absolute; visibility: hidden; padding: 0 env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px) }
+.stick {
+  position: absolute; width: 120px; height: 120px; margin: -60px 0 0 -60px; border-radius: 50%; pointer-events: none;
+  border: 2px solid rgb(233 236 246 / .4); background: rgb(5 7 12 / .3); display: grid; place-items: center; transition: opacity .4s;
+}
+.stick i { position: absolute; left: 34px; top: 34px; width: 48px; height: 48px; border-radius: 50%; background: rgb(233 236 246 / .5); opacity: 0 }
+.stick.held i { opacity: 1 }
+.stick.held span { opacity: 0 }
+/* turning is a swipe, not a stick: nothing to hold over */
+#turn i { display: none }
+#turn.held span { opacity: 1 }
+.stick.known:not(.held) { opacity: .45 }
+#use {
+  position: absolute; left: 50%; bottom: max(7%, env(safe-area-inset-bottom, 0px)); transform: translate(-50%, 0);
+  min-height: 56px; padding: 0 30px; border: 0; border-radius: 28px; background: #b23a29; color: #fff; font: inherit; font-size: 19px;
+  white-space: nowrap; touch-action: none;
+}
+#use:active { background: #8f2c1e }
+#use:focus-visible { outline: 3px solid #fff; outline-offset: 3px }
+[hidden] { display: none !important }
+</style>
+</head>
+<body>
+<canvas id="game" width="800" height="500" role="img" aria-label="A street at night, seen by somebody walking in it"></canvas>
+<div class="stick" id="walk" hidden><span>Walk</span><i></i></div>
+<div class="stick" id="turn" hidden><span>Swipe<br>to turn</span><i></i></div>
+<button id="use" hidden></button>
+<i id="sides"></i>
+<p id="says" role="status">Opening the door…</p>
+<noscript><style>#says { display: none }</style><p class="says">This page has to run to show anything, and this viewer only shows it.</p></noscript>
+<script type="text/plain" id="core">@CORE@</script>
+@PLACE@
+<script>
+{
+  const $ = id => document.getElementById(id);
+  const game = $('game'), pen = game.getContext('2d', { alpha: false }), use = $('use'), says = $('says');
+  const sticks = { walk: $('walk'), turn: $('turn') };
+  const REACH = 60;            // how far a thumb goes from walking not at all to running
+  const RUN = 3.2, WALK = 1.8; // metres a second, as in the game
+  const LABELS = [, 'Use it', 'Open the door', 'Go inside'];
+
+  // Where things go: the picture as big as fits, and the thumbs beside it or under it.
+  const rest = { walk: [0, 0], turn: [0, 0] };
+  const fit = () => {
+    const wide = Math.min(innerWidth, innerHeight * 1.6), tall = wide / 1.6;
+    const under = innerHeight - tall > 190;
+    document.body.classList.toggle('under', under);
+    game.style.width = wide + 'px';
+    game.style.height = tall + 'px';
+    const y = under ? tall + (innerHeight - tall) * 0.56 : innerHeight - 92;
+    const { paddingLeft, paddingRight } = getComputedStyle($('sides')), off = Math.max(92, innerWidth * 0.1);
+    rest.walk = [Math.max(off, parseFloat(paddingLeft) + 72), y];
+    rest.turn = [innerWidth - Math.max(off, parseFloat(paddingRight) + 72), y];
+    use.style.bottom = under ? 'auto' : '';
+    use.style.top = under ? `calc(env(safe-area-inset-top, 0px) + ${tall + 14}px)` : '';
+    show();
+  };
+
+  // One thumb on the left half walks, one on the right half turns. A mouse only turns: there are keys for walking.
+  const thumbs = new Map();
+  let turned = 0;
+  const held = which => [...thumbs.values()].find(t => t.which === which);
+  function show() {
+    for (const [which, stick] of Object.entries(sticks)) {
+      const t = held(which), [x, y] = t ? [t.x0, t.y0] : rest[which];
+      stick.style.left = x + 'px';
+      stick.style.top = y + 'px';
+      stick.classList.toggle('held', !!t);
+      if (!t) continue;
+      stick.classList.add('known');
+      const [dx, dy] = [t.x - t.x0, which === 'walk' ? t.y - t.y0 : 0], far = Math.max(1, Math.hypot(dx, dy) / REACH);
+      stick.lastElementChild.style.transform = `translate(${dx / far}px, ${dy / far}px)`;
+    }
+  }
+  addEventListener('pointerdown', e => {
+    if (e.target === use) return;
+    const which = e.pointerType !== 'mouse' && e.clientX < innerWidth / 2 ? 'walk' : 'turn';
+    if (held(which)) return;
+    const [x, y] = [e.clientX, e.clientY];
+    thumbs.set(e.pointerId, { which, x0: x, y0: y, x, y });
+    if (e.pointerType !== 'mouse') show();
+  });
+  addEventListener('pointermove', e => {
+    const t = thumbs.get(e.pointerId);
+    if (!t) return;
+    if (t.which === 'turn') turned += (e.clientX - t.x) * 0.0065;
+    [t.x, t.y] = [e.clientX, e.clientY];
+    // a thumb that goes past the edge of its circle takes the circle along
+    const far = Math.hypot(t.x - t.x0, t.y - t.y0);
+    if (far > REACH * 1.5) { t.x0 += (t.x - t.x0) * (1 - REACH * 1.5 / far); t.y0 += (t.y - t.y0) * (1 - REACH * 1.5 / far); }
+    if (e.pointerType !== 'mouse') show();
+  });
+  for (const end of ['pointerup', 'pointercancel']) addEventListener(end, e => { if (thumbs.delete(e.pointerId)) show(); });
+  for (const no of ['touchmove', 'gesturestart', 'dblclick', 'contextmenu']) addEventListener(no, e => e.preventDefault(), { passive: false });
+
+  const keys = new Set();
+  let using = 0;
+  addEventListener('keydown', e => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    keys.add(e.code);
+    if (e.code === 'KeyE' && !e.repeat) using = 1;
+    if (/^(Arrow|Space)/.test(e.code) && e.target !== use) e.preventDefault();
+  });
+  addEventListener('keyup', e => keys.delete(e.code));
+  const letGo = () => { keys.clear(); thumbs.clear(); show(); };
+  addEventListener('blur', letGo);
+  document.addEventListener('visibilitychange', letGo);
+  // At the first touch, since a phone sends no click while the other thumb is down. A click by itself comes from a keyboard.
+  let touched = false;
+  use.addEventListener('pointerdown', () => { using = 1; touched = true; });
+  use.addEventListener('click', () => { if (!touched) using = 1; touched = false; });
+  addEventListener('resize', fit);
+  // A phone turned over with a thumb down: the thumb is no longer where its circle is.
+  matchMedia('(orientation: portrait)').addEventListener('change', letGo);
+  fit();
+
+  // What a block of the page holds, as bytes. The block goes as soon as it is read: the place is in several, so that
+  // there is never more than one of them twice over.
+  const bytes = block => {
+    const text = block.textContent.trim();
+    block.remove();
+    if (Uint8Array.fromBase64) return Uint8Array.fromBase64(text);
+    const raw = atob(text), out = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+    return out;
+  };
+
+  const open = async () => {
+    let g;
+    try {
+      g = (await WebAssembly.instantiate(bytes($('core')), {})).instance.exports;
+    } catch {
+      says.textContent = 'This viewer can’t run the game. Open the page in Safari or Chrome.';
+      return;
+    }
+    const touch = matchMedia('(pointer: coarse)').matches;
+    try {
+      // All the room it will want is asked for now: a phone that has none says so here, and not half way down the street.
+      const room = @ROOM@;
+      if (touch && g.make_room(room) < room) throw 0;
+      const blocks = [...document.querySelectorAll('script.place')], long = +blocks[0].dataset.bytes, at = g.room(long);
+      let done = 0;
+      for (const block of blocks) {
+        const part = bytes(block);
+        new Uint8Array(g.memory.buffer, at + done, part.length).set(part);
+        done += part.length;
+        await new Promise(next => setTimeout(next));
+      }
+      // A phone's own screen is small: its pictures need be no finer than a narrow window's.
+      if (done !== long || !g.outside(at, long, touch ? 512 : 800)) throw 0;
+      g.ready();
+    } catch {
+      says.textContent = 'There isn’t enough memory free for the street. Close some other pages and open this one again.';
+      return;
+    }
+    window.game = g;
+    // inside another page the keys go nowhere until this one is asked for them
+    window.focus();
+    g.through_the_door();
+    says.hidden = true;
+    sticks.walk.hidden = sticks.turn.hidden = !touch;
+    // A line of advice, till the first key or touch. On a phone it goes by which way up the phone is, and is said
+    // again when that changes: whoever turns the phone as the first line asks is still told where home is.
+    const HOME = 'The red door on your right is the way home.';
+    const advice = () => (!touch ? 'W A S D walks, Shift runs, the arrow keys or a drag of the mouse turn, E opens the door. '
+      : document.body.classList.contains('under') ? 'Turn your phone sideways for a bigger picture. ' : '') + HOME;
+    const advise = () => { says.textContent = advice(); };
+    advise();
+    says.classList.add('hint');
+    says.hidden = false;
+    addEventListener('resize', advise);
+    addEventListener(touch ? 'pointerdown' : 'keydown', () => { says.hidden = true; removeEventListener('resize', advise); }, { once: true });
+
+    let last = performance.now(), moved = last, resting = false, shown = 0, spent = 0, counted = 0, width = 800, was = '', over = false;
+    const frame = now => {
+      if (over) return;
+      requestAnimationFrame(frame);
+      // The picture before may be a quarter of a second old, when nobody has moved for a while. The first step after
+      // that is as long as any other: a key that is only tapped then turns no further than it does in mid-walk.
+      const gone = Math.max(0, (now - last) / 1000), dt = resting ? 1 / 60 : Math.min(0.05, gone);
+      const on = (...codes) => codes.some(c => keys.has(c)) ? 1 : 0;
+      const pace = on('ShiftLeft', 'ShiftRight') ? RUN : WALK;
+      let ahead = (on('KeyW') - on('KeyS')) * pace, aside = (on('KeyD') - on('KeyA')) * pace;
+      const t = held('walk');
+      if (t) {
+        const [dx, dy] = [t.x - t.x0, t.y - t.y0], far = Math.hypot(dx, dy);
+        if (far > 6) { const s = Math.min(1, far / REACH) * RUN / far; ahead = -dy * s; aside = dx * s; }
+      }
+      turned += (on('ArrowRight') - on('ArrowLeft')) * 1.8 * dt;
+      // Out in the street nothing moves but the walker: when that has stood still for a second and there is nothing
+      // left to unpack, the next picture would be the last one over again, and four a second will do.
+      const stood = [g.at_x(), g.at_y(), g.facing(), g.is_out()].join();
+      if (ahead || aside || turned || using || thumbs.size || stood !== was || !g.is_out() || g.more()) moved = now;
+      was = stood;
+      const rests = now - moved > 1000;
+      if (rests && gone < 0.25) { resting = true; return; }
+      // life at home goes on meanwhile, by all of the time that has gone
+      if (gone > dt) g.pass(gone - dt);
+      resting = rests;
+      last = now;
+      const before = performance.now();
+      let there;
+      try {
+        there = g.step(dt, ahead, aside, turned, using);
+      } catch {
+        // the browser has no more room to give: said, and not left as a picture that has stopped
+        over = true;
+        says.textContent = 'There isn’t enough memory free to go on. Close some other pages and open this one again.';
+        says.classList.remove('hint');
+        says.classList.add('over');
+        says.hidden = false;
+        return;
+      }
+      turned = using = 0;
+      const [w, h] = [g.wide(), g.tall()];
+      if (game.width !== w) { game.width = w; game.height = h; }
+      pen.putImageData(new ImageData(new Uint8ClampedArray(g.memory.buffer, g.pixels(), w * h * 4), w, h), 0, 0);
+      if (there !== shown) { shown = there; use.hidden = !there; use.textContent = LABELS[there] ?? ''; }
+      // Outside, a phone that can't keep up gets a coarser picture instead of a jerky one, and a finer one again
+      // once it can.
+      if (g.is_out()) {
+        spent += performance.now() - before;
+        // Wider than 512, a picture should leave time to spare; narrower than that only when a picture takes longer
+        // than the game's clock goes on by, so that the walker would be slowed. Far over, it does not wait for forty.
+        const limit = width > 512 ? 13 : 40;
+        if (++counted === 40 || (counted >= 10 && spent / counted > 2 * limit)) {
+          const each = spent / counted;
+          if (each > limit && width > 328) width = Math.round(width * 0.8 / 8) * 8;
+          else if (each < (width < 512 ? 20 : 6) && width < 800) width = Math.min(800, Math.round(width * 1.25 / 8) * 8);
+          g.draw_outside(width);
+          spent = counted = 0;
+        }
+      }
+    };
+    requestAnimationFrame(frame);
+  };
+  // Let the words show before the work begins.
+  requestAnimationFrame(() => setTimeout(open, 30));
+}
+</script>
+</body>
+</html>

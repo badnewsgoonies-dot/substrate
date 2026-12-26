@@ -5,7 +5,7 @@
 //! in the world; it's the player's embodiment. Separate concern.
 
 use crate::needs::Needs;
-use crate::space::{cast_ray, RayHit, TileGrid, Vec2};
+use crate::space::{cast_ray, Ground, RayHit, TileGrid, Vec2};
 
 pub const BOB_RAD_PER_WALK_UNIT: f32 = 6.0;
 pub const BOB_AMPLITUDE: f32 = 0.018;
@@ -39,15 +39,10 @@ impl PlayerBody {
     pub fn forward(&self) -> Vec2 { Vec2::from_angle(self.angle) }
     pub fn right(&self) -> Vec2 { Vec2::from_angle(self.angle + std::f32::consts::FRAC_PI_2) }
 
-    pub fn walk(&mut self, grid: &TileGrid, forward_amt: f32, right_amt: f32, pad: f32, dt: f32) {
+    pub fn walk(&mut self, ground: &impl Ground, forward_amt: f32, right_amt: f32, pad: f32, dt: f32) {
         let delta = self.forward() * forward_amt + self.right() * right_amt;
         let moving = delta.x.abs() > 1e-4 || delta.y.abs() > 1e-4;
-        let try_x = self.pos.x + delta.x;
-        let probe_x = try_x + delta.x.signum() * pad;
-        if !grid.is_solid_at(probe_x, self.pos.y) { self.pos.x = try_x; }
-        let try_y = self.pos.y + delta.y;
-        let probe_y = try_y + delta.y.signum() * pad;
-        if !grid.is_solid_at(self.pos.x, probe_y) { self.pos.y = try_y; }
+        self.pos = ground.step(self.pos, delta, pad);
         if moving {
             let speed = delta.length() / dt.max(1e-4);
             self.bob_phase += speed * BOB_RAD_PER_WALK_UNIT * dt;

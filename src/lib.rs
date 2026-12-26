@@ -17,6 +17,7 @@ pub mod kinds;
 pub mod mind;
 pub mod needs;
 pub mod objects;
+pub mod painted;
 pub mod people;
 pub mod render;
 pub mod texture;

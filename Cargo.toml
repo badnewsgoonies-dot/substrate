@@ -13,3 +13,8 @@ path = "src/main.rs"
 
 [dependencies]
 minifb = "0.27"
+miniz_oxide = "0.9"
+
+# Drawing is far too slow without this, and `cargo run` is how it is played.
+[profile.dev]
+opt-level = 3

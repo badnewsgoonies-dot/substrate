@@ -41,6 +41,7 @@ Adding a new sprite is three small edits: one new file, one line in `sprites/mod
 - `objects.rs` — vector-like container for `Object` with aggregate ambient-light computation
 - `routine.rs` — NPC daily schedules (hour-slot -> activity)
 - `space.rs` — tile grid + DDA raycasting
+- `painted.rs` — painted places: reading one from a file, walking about in it, and drawing it
 - `time.rs` — in-game clock at 72:1 (20 real minutes = 1 game day)
 - `traits.rs` — Openable, Switchable, Powered, LightEmitter, LiquidContainer, LiquidSource, Container, TimeDecayMinutes, TimeDecaySeconds, Cyclable, plus contract tests
 - `world.rs` — single coordinator owning every subsystem
@@ -50,6 +51,18 @@ Adding a new sprite is three small edits: one new file, one line in `sprites/mod
 18 objects + 1 NPC. Bedroom has bed, nightstand (with mug + diary), lamp, dresser, and a painting by the dresser. Kitchen has fridge, stove, sink, coffee maker, book on the counter, plant by the window. Bathroom has toilet, bath-sink, shower, bathtub. One roommate with a daily schedule.
 
 Game starts at 7:14 am with full needs. Neglect it and you will get hungry, tired, dirty, sad — in that order of urgency.
+
+## Outside
+
+The kitchen has a front door. Walk up to it and press E, and it opens on to a painted place read from `places/outside.place`: somewhere every wall, floor and thing was painted beforehand, light and all. The one that comes with this repository is a city block at night: the alley behind the kitchen, the avenue it opens on to with both its pavements, and the street across at either end. The red door in the alley is the way home. Without the file the door stays shut.
+
+A place can be far bigger than its pictures would fit in memory all at once: each is unpacked only as large as it shows from where you stand, so what is far off or just come up to may be soft for a moment. What a place's file holds is set out at the top of `src/painted/file.rs`. One painted for an earlier version of the game is not read, and has to be painted again.
+
+`tools/alley-baker` is the painter that made it, and `tools/phone-page` puts the game and a place into one page for a phone.
+
+To find it from where the game starts: turn left until you see the standing lamp at the far end of the room, and walk up to it. Then turn right and go through the gap in the wall. The red door is straight ahead, across the kitchen.
+
+WASD walks and Shift hurries, the arrow keys or the mouse turn, E uses what is in front of you, and Esc quits.
 
 ## Build
 

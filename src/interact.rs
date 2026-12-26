@@ -5,13 +5,14 @@ use crate::kinds::{Object, ObjectKindTag};
 use crate::mind::{Fact, FactKey, Mind, MindObjectKind};
 use crate::objects::Objects;
 use crate::people::Npc;
-use crate::space::TileGrid;
+use crate::space::{Tile, TileGrid};
 use crate::time::InGameClock;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
     Object(usize),
     Npc(usize),
+    Door,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,13 +20,16 @@ pub enum Verb {
     LookAt,
     UseObject,
     ApproachNpc,
+    /// Through a door. That is for `World` to do, which knows what is on
+    /// its other side.
+    UseDoor,
 }
 
 pub const INTERACT_RADIUS: f32 = 1.8;
 pub const CROSSHAIR_HALF_ANGLE: f32 = 0.35;
 
 pub fn resolve_target(
-    body: &PlayerBody, _grid: &TileGrid,
+    body: &PlayerBody, grid: &TileGrid,
     objects: &Objects, npcs: &[Npc], _fov_tan: f32,
 ) -> Option<Target> {
     let fwd = body.forward();
@@ -49,6 +53,12 @@ pub fn resolve_target(
         if best.map_or(true, |(_, d)| dist < d) {
             best = Some((Target::Npc(i), dist));
         }
+    }
+    let ahead = body.crosshair_ray(grid);
+    if ahead.tile == Tile::FRONT_DOOR && ahead.perp_dist <= INTERACT_RADIUS
+        && best.map_or(true, |(_, d)| ahead.perp_dist < d)
+    {
+        best = Some((Target::Door, ahead.perp_dist));
     }
     best.map(|(t, _)| t)
 }
@@ -150,6 +160,22 @@ mod tests {
         objs.add(Object::Book(Book::new(Vec2::new(1.0, 2.0))));
         let npcs: Vec<Npc> = vec![];
         assert!(resolve_target(&body, &grid(), &objs, &npcs, 1.0).is_none());
+    }
+
+    #[test]
+    fn resolves_the_front_door_from_near_by_and_looking_at_it() {
+        let grid = TileGrid::from_ascii(&["22222", "2...2", "2...2", "2...2", "22522"]);
+        let (mut objs, npcs, ..) = ctx();
+        let target = |at: Vec2, angle: f32, objs: &Objects| {
+            resolve_target(&PlayerBody::new(at, angle), &grid, objs, &npcs, 1.0)
+        };
+        let south = std::f32::consts::FRAC_PI_2;
+        assert_eq!(target(Vec2::new(2.5, 2.5), south, &objs), Some(Target::Door));
+        assert_eq!(target(Vec2::new(2.5, 2.5), -south, &objs), None, "facing away from it");
+        assert_eq!(target(Vec2::new(1.5, 2.5), south, &objs), None, "facing the wall beside it");
+        assert_eq!(target(Vec2::new(2.5, 1.2), south, &objs), None, "too far from it");
+        objs.add(Object::Plant(Plant::new(Vec2::new(2.5, 3.3))));
+        assert_eq!(target(Vec2::new(2.5, 2.5), south, &objs), Some(Target::Object(0)), "something is nearer");
     }
 
     #[test]
